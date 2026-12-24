@@ -77,6 +77,12 @@ box-shadow:var(--shadow);
 .make:active{transform:translateY(1px)}
 .err{display:none;color:var(--accent2);font-weight:700;margin:10px 2px 0;font-size:14px}
 .err.show{display:block}
+.motion-warn{background:#221c12;border:1.5px dashed var(--gold);border-radius:16px;
+padding:14px 16px;margin:0 0 14px}
+.motion-warn[hidden]{display:none}
+.motion-warn p{margin:0;color:#f0e3c0;font-size:14px;font-weight:700;line-height:1.7;overflow-wrap:anywhere}
+.motion-warn p+p{margin-top:8px}
+.motion-warn b{color:var(--gold)}
 #outCard{display:none}
 #outCard.show{display:block}
 .out-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
@@ -803,6 +809,7 @@ textarea#wishBgm{min-height:76px;resize:vertical}
 </div>
 </section>
 
+<div class="motion-warn" id="motionWarn" role="note" aria-live="polite" hidden></div>
 <button type="button" class="make" id="makeBtn">動画プロンプトを作る</button>
 <p class="err" id="err">まず上の欄に、キャラの設定かプロンプトを貼ってね。</p>
 
@@ -2116,6 +2123,7 @@ state.move=v;
 document.getElementById("moveSelect").value=v;
 document.getElementById("extremeBtn").setAttribute("aria-pressed",v==="extreme"?"true":"false");
 document.getElementById("moveMeter").dataset.level=MOVE_LEVELS[v];
+updateMotionWarnings();
 }
 document.getElementById("moveSelect").addEventListener("change",function(){setMove(this.value)});
 document.getElementById("extremeBtn").addEventListener("click",function(){
@@ -2380,15 +2388,45 @@ if(want.length)parts.push("入れてほしい"+want.length+"件");
 if(no.length)parts.push("やだ！"+no.length+"件");
 el.textContent=parts.join("・");
 }
-document.getElementById("wishWant").addEventListener("input",updateWishSummary);
+document.getElementById("wishWant").addEventListener("input",function(){updateWishSummary();updateMotionWarnings()});
 document.getElementById("wishNo").addEventListener("input",updateWishSummary);
 document.getElementById("wishBgm").addEventListener("input",updateBgmSummary);
+document.getElementById("extra").addEventListener("input",updateMotionWarnings);
 document.getElementById("wishClearBtn").addEventListener("click",function(){
 document.getElementById("wishWant").value="";
 document.getElementById("wishNo").value="";
-updateWishSummary();
+updateWishSummary();updateMotionWarnings();
 document.getElementById("wishWant").focus();
 });
+/* 生成前の注意：極限・とても激しいでも、動きの材料が仕草・表情だけ（generic）だと
+   大きな動きは具体化しない。メタフィクション「ふつう」は枠を破らず枠内だけになる。
+   どちらも生成ボタンのすぐ上に、条件に当たる時だけ出す */
+function hasConcreteMotion(text){
+var t=(text||"").replace(/走るのが嫌い|走るのが苦手|走れない|跳べない|回転できない|踊れない/g,"");
+return /走る|走り出す|駆ける|駆け出す|跳ぶ|跳ねる|ジャンプ|回転する|旋回|踊る|ステップを踏|踏み込む|方向転換|歩く|歩き出す|\brun\b|\bjump\b|\bspin\b/i.test(t);
+}
+function updateMotionWarnings(){
+var box=document.getElementById("motionWarn");
+if(!box)return;
+var notes=[];
+var text=document.getElementById("input").value.trim();
+var moveHigh=state.move==="verywild"||state.move==="extreme";
+if(text&&moveHigh){
+var wish=document.getElementById("wishWant").value;
+var extraEl=document.getElementById("extra");
+var combined=text+" "+wish+" "+(extraEl?extraEl.value:"");
+var profile=motionProfileOf(combined,"","",combined);
+if(profile.category==="generic"&&!hasConcreteMotion(combined))
+notes.push("動きの材料が仕草・表情しかありません。走る／跳ぶ／回転する等の具体的な動きを一文足すと、極限の動きが具体化します");
+}
+if((metaManuallySelected()||metaAutoPredicted())&&state.meta==="normal")
+notes.push("ふつうでは枠を破らず枠内だけの動きになります。大きく動かしたい場合は強めにするか、メタなしで試してください");
+box.innerHTML="";
+notes.forEach(function(n){
+var p=document.createElement("p");p.textContent=n;box.appendChild(p);
+});
+box.hidden=!notes.length;
+}
 function updateFormatSummary(){
 var el=document.getElementById("formatCurrent");
 if(state.auto){
@@ -2405,6 +2443,7 @@ el.textContent=label;
 }
 syncMetaPicker();
 updateMetaSummary();
+updateMotionWarnings();
 }
 document.getElementById("noticeCopy").addEventListener("click",function(){
 var btn=this;
@@ -3237,6 +3276,35 @@ function motionProfileOf(text,look,height,extraText){
     bigBody:bigBody,smallBody:smallBody,terms:terms,nature:nature,basis:basis};
 }
 function motionIsHigh(move){return move==="wild"||move==="verywild"||move==="extreme"}
+/* とても激しい・極限の動きの下限：緩急の「ため」「間」でも場面丸ごと静止にせず、
+   設定の範囲内で小さくても身体が動き続ける。完全な静けさは山場シーンの末尾の
+   短い間だけに吸収する。材料は設定にある動きだけ（歩行・重心移動・構えの移動は
+   仕草の範囲で、設定にないスポーツ・ダンス・格闘・アクションは足さない） */
+function motionIsExtreme(move){return move==="verywild"||move==="extreme"}
+function motionFloorPhrase(p){
+  var cat=p?p.category:"generic";
+  return {
+    performer:"設定にあるパフォーマンスの範囲で、ステップを小さく踏み替え、重心を移しながら次の振りへ身体を繋ぎ続ける",
+    physical:"設定にある構えをゆっくり移し、足を踏み替えて重心を移動させ、衣装の揺れを伴って身体を動かし続ける",
+    magic:"設定にある魔法・能力の範囲で腕の構えをゆっくり移し、一歩踏み替えて重心を移動させ、衣装を揺らしながら身体を動かし続ける",
+    hands:"設定にある手先の作業を止めず小さく続け、肩と重心をゆっくり移して身体を動かし続ける",
+    expressive:"小さなステップと身振りを続け、重心を移しながら衣装を揺らして身体を動かし続ける",
+    quiet:"ゆっくりした構えの移動と重心移動を続け、衣装の揺れを伴う小さな歩行で身体を動かし続ける。派手にはしゃがない",
+    frail:"無理な移動はせず、その子なりの範囲で肩・腕・上体を小さく移し、髪や衣装の揺れと一緒に身体を動かし続ける",
+    generic:"ゆっくりした構えの移動・重心移動・衣装の揺れを伴う歩行を続け、小さくても身体を動かし続ける"
+  }[cat]||"ゆっくりした構えの移動・重心移動・衣装の揺れを伴う歩行を続け、小さくても身体を動かし続ける";
+}
+/* 形式側の「静止」表現が、とても激しい・極限の下限とぶつからないようにする */
+function motionFloorText(text,move){
+  if(!text||!motionIsExtreme(move))return text;
+  return String(text)
+    .replace(/構えの静止から一気に加速する入り/g,"ゆっくり構えを移しながら一気に加速する入り")
+    .replace(/静止した構えから、一気に加速する入り/g,"ゆっくり構えを移しながら、一気に加速する入り")
+    .replace(/構えの静止から/g,"ゆっくりした構えの移動から")
+    .replace(/静止した構え/g,"ゆっくり移動する構え")
+    .replace(/静けさの中で、日常の途中の姿から始める。まだ何も起きていない不穏さを出す/g,"小さく身体を動かし続ける日常の途中の姿から始める。不穏さは視線と光で出す")
+    .replace(/間では枠の平面の後ろ側から内側の縁を掴んだまま、こちらをじっと見つめる/g,"間でも枠の平面の後ろ側で内側の縁を掴みながら身体を小さく動かし続け、こちらを見つめる");
+}
 /* 場面ごとのキャラの動き。大きさ・速さ・量が強さで変わり、材料は設定の範囲内だけ */
 function charMotionCue(ctx,idx,scale,isLast){
   var move=ctx.move,p=ctx.motion||motionProfileOf("","","");
@@ -3251,12 +3319,16 @@ function charMotionCue(ctx,idx,scale,isLast){
   }
   /* 緩急の谷（間・ため）では、強さ設定の上限は残したまま速さと量を落とす。
      山場との差がメリハリになる */
+  if(pace&&pace.level<=0&&motionIsExtreme(move))
+    return "キャラの動き：この場面は「ため／間」だが、完全な静止にはしない。"+motionFloorPhrase(p)+"。速さと大きさは山場より落とし、呼吸・視線・指先も残して、次の加速に繋げる。設定にない動きは足さない";
   if(pace&&pace.level<=0)
     return "キャラの動き：この場面は間（静けさ）。設定にある動きをいったん止めて呼吸・視線・指先だけを残し、髪や衣装の揺れが収まるところまで見せる。次の動きに向けた「ため」にする";
+  if(pace&&pace.level===1&&motionIsExtreme(move))
+    return "キャラの動き：この場面はゆっくりした「ため」だが、身体は止めない。"+motionFloorPhrase(p)+"。場面の後半で少しずつ加速し始め、大きな加速は山場に取っておく";
   if(pace&&pace.level===1&&motionIsHigh(move))
     return "キャラの動き：この場面は「ため」。設定にある動きをゆっくり小さめに始め、視線と姿勢に力を溜める。大きな加速は山場に取っておき、髪や衣装の揺れも抑える";
   if(pace&&pace.level===2&&(move==="verywild"||move==="extreme"))
-    return "キャラの動き：この場面は中くらいの速さ。設定にある動きを山場より落とした速さと大きさで見せ、場面の後半で少しずつ加速させる。髪や衣装の揺れも山場より抑える";
+    return "キャラの動き：この場面は中くらいの速さ。設定にある動きを山場より落とした速さと大きさで見せ、"+motionFloorPhrase(p)+"。場面の後半で少しずつ加速させる。髪や衣装の揺れも山場より抑える";
   var base,verb,secondary;
   if(move==="quiet"){
     base=scale==="close"?"キャラの動きはゆっくり小さく、指先と視線の変化だけで気持ちを見せる"
@@ -3400,8 +3472,8 @@ function charMotionDirective(move,p){
     quiet:"キャラ自身の動きはおだやかにする。速さはゆっくり、大きさは小さく、呼吸・視線・指先・表情の小さな変化が中心になる。設定にある動きも速度と振幅を落として見せる。大きく身振りする・走る・跳ぶ・回転するような動きは入れず、髪や衣装の揺れもわずかに抑える。カメラが静かでもキャラだけ大きく動く食い違いは作らない。",
     normal:"キャラ自身の動きはふつうにする。自然な速さと大きさで、表情の切り替え・身振り・振り向き・歩き方がはっきり分かるようにする。設定にある動きはそのまま自然に見せ、髪や衣装の二次動作も自然な揺れにする。極端に静かにも、派手に暴れもしない。",
     wild:"キャラ自身の動きは激しくする。カメラだけでなく、キャラの身体そのものを大きく・速く動かす。身振りは大きく、振り向きと視線の切り替えは素早く、歩幅・踏み込み・姿勢の変化に勢いを付け、髪や衣装が大きく翻るようにする。設定にある動きは振幅と速度を上げて見せ、静止している時間は短くする。",
-    verywild:"キャラ自身の動きはとても激しくする。カメラだけでなく、キャラがほぼ止まらず全身で大きく速く動き続けるようにする。方向転換・踏み込み・腕の振りを大胆に速くし、表情の切り替えも素早く大きくし、髪や衣装が大きくはためくようにする。決めの瞬間だけ一瞬止めて、また動き出す。",
-    extreme:"キャラ自身の動きは極限☆動き極にする。カメラだけでなく、キャラ自身が限界まで大きく速く動くようにする。瞬間的な加速と急停止を身体の動きで繰り返し、全身を使ったダイナミックな動きを連続させる。髪や衣装は大きく翻らせ、決めの瞬間だけ一瞬止めて次へ弾けるようにする。ただし顔・髪型・衣装のデザインは崩さず、衣装の中は映さない。"
+    verywild:"キャラ自身の動きはとても激しくする。カメラだけでなく、キャラがほぼ止まらず全身で大きく速く動き続けるようにする。方向転換・踏み込み・腕の振りを大胆に速くし、表情の切り替えも素早く大きくし、髪や衣装が大きくはためくようにする。決めの瞬間だけ一瞬止めて、また動き出す。緩急の「ため」「間」の場面でも完全な静止場面にせず、設定の範囲内で小さくても身体を動かし続ける。完全な静けさは山場シーンの末尾の短い間だけにし、場面丸ごとは止めない。",
+    extreme:"キャラ自身の動きは極限☆動き極にする。カメラだけでなく、キャラ自身が限界まで大きく速く動くようにする。瞬間的な加速と急停止を身体の動きで繰り返し、全身を使ったダイナミックな動きを連続させる。髪や衣装は大きく翻らせ、決めの瞬間だけ一瞬止めて次へ弾けるようにする。ただし顔・髪型・衣装のデザインは崩さず、衣装の中は映さない。緩急の「ため」「間」の場面でも完全な静止場面にせず、設定の範囲内で小さくても身体を動かし続ける。完全な静けさは山場シーンの末尾の短い間だけにし、場面丸ごとは止めない。"
   }[move];
   var allowed="";
   if(motionIsHigh(move)){
@@ -3470,6 +3542,7 @@ function charMotionClimaxCue(move,p){
 function charMotionBan(move){
   if(move==="quiet")return "キャラが大きく身振りする・走る・跳ぶ・回転する激しい動き、カメラだけが激しく動くこと";
   if(move==="normal")return "キャラが不自然に静止し続けること、設定にない派手なアクション";
+  if(motionIsExtreme(move))return "キャラがほぼ静止したままカメラだけが激しく動く映像、キャラの動きが小さいままの映像、「ため」「間」の場面が丸ごと静止場面になること（完全な静けさは山場シーンの末尾の短い間だけ）、設定にないスポーツ・ダンス・アクションの追加";
   return "キャラがほぼ静止したままカメラだけが激しく動く映像、キャラの動きが小さいままの映像、設定にないスポーツ・ダンス・アクションの追加";
 }
 
@@ -3485,8 +3558,8 @@ var PACING_LEVEL_LABELS={
   quiet:["静けさ（間）","とてもゆっくり","ゆっくり","少し速く","おだやかな範囲で一番大きく"],
   normal:["間・静けさ","ゆっくり","ふつう","速い","一番速い"],
   wild:["一瞬の間","ためてゆっくり","速い","かなり速い","一番速い・一番大きい"],
-  verywild:["一瞬の間（ため）","ためてゆっくり","かなり速い","とても速い","一番速い・一番大きい"],
-  extreme:["一瞬の間（ため）","ためてゆっくり","かなり速い","限界に近い速さ","極限で一番速い・一番大きい"]
+  verywild:["ため（小さく動き続ける）","ためてゆっくり動き続ける","かなり速い","とても速い","一番速い・一番大きい"],
+  extreme:["ため（小さく動き続ける）","ためてゆっくり動き続ける","かなり速い","限界に近い速さ","極限で一番速い・一番大きい"]
 };
 function pacingLevelLabel(move,level,kind){
   if(kind==="ending"){
@@ -3496,7 +3569,7 @@ function pacingLevelLabel(move,level,kind){
   var labels=PACING_LEVEL_LABELS[move]||PACING_LEVEL_LABELS.normal;
   return labels[Math.max(0,Math.min(4,level))];
 }
-function pacingPlan(sceneCount,climaxIdx,formatKeys,vibeKey,tempo,seed){
+function pacingPlan(sceneCount,climaxIdx,formatKeys,vibeKey,tempo,seed,move){
   var n=Math.max(2,sceneCount),peak=Math.max(0,Math.min(climaxIdx,n-2));
   var plan=[],i;
   for(i=0;i<n;i++){
@@ -3528,7 +3601,12 @@ function pacingPlan(sceneCount,climaxIdx,formatKeys,vibeKey,tempo,seed){
      どの長さでも間が必ず入り、緩急表示にも「間」として出す */
   if(!plan.some(function(p){return p.level<=0})){
     plan[peak].pauseAfter=true;
-    plan[peak].phase+="→一瞬の間";
+    plan[peak].phase+=motionIsExtreme(move)?"→末尾に短い静けさ":"→一瞬の間";
+  }else if(motionIsExtreme(move)&&!plan[peak].pauseAfter){
+    /* とても激しい・極限では、完全な静けさは山場シーンの末尾の短い間だけに吸収し、
+       「ため」「間」の場面そのものは身体が小さく動き続ける場面にする */
+    plan[peak].pauseAfter=true;
+    plan[peak].phase+="→末尾に短い静けさ";
   }
   return plan;
 }
@@ -3537,7 +3615,7 @@ function pacingSummary(plan,ranges,move){
     return ranges[i][0]+"〜"+ranges[i][1]+"秒："+pacingLevelLabel(move,p.level,p.kind)+"（"+p.phase+"）";
   }).join(" → ");
 }
-function pacingFormatFlavor(formatKeys,metaFrameName,metaLevel,stage){
+function pacingFormatFlavor(formatKeys,metaFrameName,metaLevel,stage,move){
   var flavors={
     character:"キャラMV風の緩急として、日常の仕草はゆっくり見せ、魅力が伝わる仕草で加速し、一番その子らしい瞬間を山場にして、最後は余韻で落ち着かせる。",
     anime:"アニメMV風の緩急として、静かな入りからカット割りと作画の勢いを段階的に加速させ、サビに当たる山場で一番大きく動かし、最後はEDのような余韻で落ち着かせる。",
@@ -3568,16 +3646,21 @@ function pacingFormatFlavor(formatKeys,metaFrameName,metaLevel,stage){
       "枠は破らず、キャラは最後まで枠の平面の後ろ側、絵の中にいる。");
   if(formatKeys&&formatKeys.length>1)
     text+="形式を組み合わせている場合は、主形式の緩急の付け方を軸にし、他の形式の見せ場でも速さの山と谷がぶつからないようにする。";
+  if(motionIsExtreme(move)){
+    text=motionFloorText(text,move);
+    text+="ただし「ため」「間」の場面でも完全な静止場面にはせず、設定の範囲内で小さくても身体を動かし続け、完全な静けさは山場シーンの末尾の短い間だけにすること。";
+  }
   if(stage&&formatKeys&&formatKeys.indexOf("meta")>=0)text=metaStageAdapt(text,stage);
   return text;
 }
-function pacingTempoFlavor(tempo,vibeKey){
+function pacingTempoFlavor(tempo,vibeKey,move){
   var text=tempo>=132?"曲調は速いので、加速はビートの頭に合わせて鋭く付け、間は短く置いて次の動きを際立たせる。"
     :tempo<=92?"曲調はゆっくりなので、間は長めに取り、加速も段階的に緩やかに付ける。"
     :"曲の旋律の展開に合わせて、加速と減速を段階的に付ける。";
   if(vibeKey==="sad"||vibeKey==="dark")text+="雰囲気に合わせて、静けさの間は少し長めに取る。";
   else if(vibeKey==="fun"||vibeKey==="cute")text+="雰囲気に合わせて、山場の後の再加速は弾むようなテンポにする。";
   else if(vibeKey==="sexy")text+="雰囲気に合わせて、ゆっくりした「ため」を長めに取り、加速との落差で魅せる。";
+  if(motionIsExtreme(move))text+="ただし間・ためでも身体は小さく動き続け、完全な静けさは山場の末尾の短い間だけにする。";
   return text;
 }
 function pacingRangeNote(move){
@@ -3585,11 +3668,11 @@ function pacingRangeNote(move){
     quiet:"緩急は「おだやか」の範囲内で付ける。山場でも大きな身振り・走る・跳ぶ・回転する動きにはせず、表情・視線・指先の変化を一番はっきり見せることで山を作る。",
     normal:"緩急は「ふつう」の範囲内で付ける。ゆっくりな場面と速い場面の差ははっきり付けるが、派手に暴れる動きにはしない。",
     wild:"緩急は「激しい」の範囲内で付ける。ゆっくりな場面や間は「ため」として効かせ、山場との速さ・大きさの差をはっきり付ける。",
-    verywild:"緩急は「とても激しい」の範囲内で付ける。全体をずっと最大の速さにはせず、短い間と「ため」を挟んで、直後の加速を際立たせる。",
-    extreme:"緩急は「極限☆動き極」の範囲内で付ける。全体をずっと限界の速さにはせず、一瞬の間と「ため」を挟んで、直後の爆発的な加速を際立たせる。顔・髪型・衣装のデザインは崩さない。"
+    verywild:"緩急は「とても激しい」の範囲内で付ける。全体をずっと最大の速さにはせず、「ため」「間」は速さと大きさを落とすが完全な静止場面にはせず、設定の範囲内で小さくても身体を動かし続ける。完全な静けさは山場シーンの末尾の短い間だけにし、直後の加速を際立たせる。",
+    extreme:"緩急は「極限☆動き極」の範囲内で付ける。全体をずっと限界の速さにはせず、「ため」「間」は速さと大きさを落とすが完全な静止場面にはせず、設定の範囲内で小さくても身体を動かし続ける。完全な静けさは山場シーンの末尾の短い間だけにし、直後の爆発的な加速を際立たせる。顔・髪型・衣装のデザインは崩さない。"
   }[move]||"緩急は選んだ動きの強さの範囲内で付ける。";
 }
-function pacingCategoryCue(profile,level){
+function pacingCategoryCue(profile,level,move){
   if(!profile)return "";
   if(level>=4){
     return {
@@ -3602,6 +3685,9 @@ function pacingCategoryCue(profile,level){
       frail:"山場でも走る・跳ぶはさせず、その子なりの最大まで、視線・指先・表情と髪や衣装のなびきで一番の勢いを出す。",
       generic:"山場の加速は設定にある仕草・表情の範囲で、振り向き・踏み込み・腕の振りを一番大きく速くする。"
     }[profile.category]||"";
+  }
+  if(level<=0&&motionIsExtreme(move)){
+    return "間でも完全には止めず、"+motionFloorPhrase(profile)+"。";
   }
   if(level<=0){
     return {
@@ -3627,9 +3713,16 @@ function pacingCue(ctx,idx){
   if(plan.kind==="ending"){
     charPart="山場の勢いを少し残して始まり、だんだんゆっくり・小さく減速しながら、始めた動きを最後までやり切って落ち着くところで締める";
     cameraPart="カメラもキャラの減速に連動してだんだんゆっくりになり、動きが収まるところで自然に止まる速さまで落とす";
+  }else if(level<=0&&motionIsExtreme(move)){
+    charPart="「ため／間」として速さと大きさは落とすが、完全な静止にはしない。"+motionFloorPhrase(ctx.motion)+"。呼吸・視線・指先も残し、次の加速が際立つようにする";
+    cameraPart="カメラも連動してゆっくり回り込み・寄りながら身体の小さな動きを追い、山場よりはっきり遅くする";
   }else if(level<=0){
     charPart="設定にある動きをいったん止めて、呼吸・視線・指先の小さな変化だけを残す静けさ（間）にする。完全な静止画にはせず、髪や衣装の揺れが収まっていくところまで見せて、次の動きが際立つようにする";
     cameraPart="カメラも連動してほぼ止めるか、ごくゆっくり寄るだけにして、キャラと一緒に静まる";
+  }else if(level===1&&motionIsExtreme(move)){
+    charPart=(plan.kind==="tame"?"次の山場に向けた「ため」として、":"序盤のゆっくりした動きとして、")
+      +"身体は止めず、"+motionFloorPhrase(ctx.motion)+"。場面の後半で少しだけ加速し始める";
+    cameraPart="カメラも連動してゆっくり追い・寄りながら身体の動きに合わせ、キャラより先に速くならない";
   }else if(level===1){
     charPart=plan.kind==="tame"
       ?"次の山場に向けた「ため」として、設定にある動きをゆっくり小さく始め、視線と姿勢に力を溜める"
@@ -3638,7 +3731,7 @@ function pacingCue(ctx,idx){
   }else if(level===2){
     charPart=move==="quiet"?"設定にある動きをおだやかな範囲で少し速く・少し大きく見せ、場面の前半より後半の方が速くなるよう加速させる。大きな身振りにはしない"
       :move==="normal"?"設定にある動きを中くらいの速さと大きさで見せ、場面の前半より後半の方が速く・大きくなるよう加速させる"
-      :"設定にある動きを山場より落とした速さで見せるが、間・ための場面よりははっきり速く大きくし、場面の後半でさらに加速させる";
+      :"設定にある動きを山場より落とした速さで見せるが、間・ための場面よりははっきり速く大きくし、"+(motionIsExtreme(move)?motionFloorPhrase(ctx.motion)+"。":"")+"場面の後半でさらに加速させる";
     cameraPart=move==="quiet"?"カメラも連動してゆっくり追い、後半は序盤より少し速く寄る"
       :move==="normal"?"カメラも連動して中くらいの速さで追い、後半は少し速く寄る・回り込む"
       :"カメラも連動して速く追うが山場よりは落とし、後半で少し加速する";
@@ -3658,8 +3751,10 @@ function pacingCue(ctx,idx){
   }
   var text="緩急：この場面は「"+label+"」（"+plan.phase+"）。キャラは"+charPart+"。"+cameraPart+"。キャラの速さとカメラの速さを必ず連動させ、前の場面・次の場面との速さの差が分かるようにする。";
   if(plan.pauseAfter)
-    text+="山場の最後は、動きとカメラをいったん止める短い静けさ（間）を置いてから次の場面へ繋ぐ。完全な静止画にはせず、呼吸・視線・髪や衣装の揺れが収まるところまで見せて、エンディングの落ち着きとの落差を付ける。";
-  var cat=pacingCategoryCue(ctx.motion,level);
+    text+=motionIsExtreme(move)
+      ?"山場シーンの末尾だけ、動きとカメラをいったん止める短い静けさを置いてから次の場面へ繋ぐ。完全な静止はこの短い間だけにし、次の場面ではまた身体を動かし始める。呼吸・視線・髪や衣装の揺れが収まるところまで見せる。"
+      :"山場の最後は、動きとカメラをいったん止める短い静けさ（間）を置いてから次の場面へ繋ぐ。完全な静止画にはせず、呼吸・視線・髪や衣装の揺れが収まるところまで見せて、エンディングの落ち着きとの落差を付ける。";
+  var cat=pacingCategoryCue(ctx.motion,level,move);
   if(cat)text+=cat;
   if(ctx.cutMode&&plan.kind!=="ending")
     text+="シーン切り替えモードでも、ショットの中のキャラとカメラの速さはこの緩急に合わせ、切り替えの落差で速さの変化を際立たせる。";
@@ -4098,6 +4193,11 @@ function metaSceneCue(ctx,idx,rand){
   var base=metaFrameSceneCue(ctx,idx,rand);
   var typeCue=metaTypeSceneCue(ctx,idx);
   var combined=!typeCue?base:!base?typeCue:base+"。"+typeCue;
+  /* とても激しい・極限では、枠に触れる場面でも身体を止めない。
+     枠は1種類に固定・背景は枠の中だけ・破るのは強めの最後の場面の1回だけ、
+     キャラは枠の平面の後ろ側、という枠ルールはそのまま守る */
+  if(combined&&motionIsExtreme(ctx.move))
+    combined+="。枠の内側では身体を止めず、"+motionFloorPhrase(ctx.motion)+"。枠は破らず、身体は枠の平面の後ろ側に留まる";
   return metaStageAdapt(combined,ctx.metaStage);
 }
 function metaEndingCue(level,endingKey,ctx){
@@ -4245,7 +4345,9 @@ if(ctx.move==="extreme")cam=pick(rand,["極限の高速カメラ。急降下と�
   /* カメラの速さも緩急に連動させる。谷ではゆっくり、山では速く */
   var pace=ctx.pacing&&ctx.pacing[idx];
   if(pace&&pace.level<=0){
-    cam="固定に近い構図で静けさを見守り、ごくゆっくり寄るだけにする";
+    cam=motionIsExtreme(ctx.move)
+      ?"ゆっくり回り込みながら寄り、重心移動と衣装の揺れを追う。山場よりはっきり遅くする"
+      :"固定に近い構図で静けさを見守り、ごくゆっくり寄るだけにする";
   }else if(pace&&pace.level===1){
     cam=pick(rand,["ゆっくり追いながら、そっと寄っていく","ゆっくり回り込みながら表情の変化を見せる","引きの構図からゆっくり寄って、視線の先まで見せる"]);
   }else if(pace&&pace.level===2&&(ctx.move==="verywild"||ctx.move==="extreme")){
@@ -4266,6 +4368,9 @@ if(ctx.move==="extreme")cam=pick(rand,["極限の高速カメラ。急降下と�
     if(props.length)parts.push("手元の超アップから始まり、顔は後から現れる");
     else if(firstEl&&firstEl.kind==="title")parts.push("「"+firstEl.text+"」としての佇まいから始まる");
     else if(ctx.places.length)parts.push(place+"で、すでに日常の途中にいる姿から始まる");
+    else if(motionIsExtreme(ctx.move))parts.push(ctx.motion&&ctx.motion.category==="frail"
+      ?"上体を小さく移しながら、こちらへ視線を向ける姿から始まる"
+      :"衣装を揺らして歩みながら振り向く姿から始まる");
     else parts.push(pick(rand,["横顔の超アップから始まる","瞳の超アップから始まり、ゆっくり引いていく","佇む姿から始まり、カメラがそっと寄る"]));
   }
   if(order===0){
@@ -5009,7 +5114,7 @@ function generate(){
   var endingChoice=resolveEndingChoice(state.ending,cleanText,vibeKey,formatKeys,motionProfile,containsBan);
   /* 緩急の設計図：山場は既存のクライマックス場面に合わせ、序盤ゆっくり→加速→山場→間→落ち着く */
   var climaxIdx=Math.min(Math.floor(ranges.length/2),ranges.length-2);
-  var pacing=pacingPlan(sceneCount,climaxIdx,formatKeys,vibeKey,tempo,state.seed);
+  var pacing=pacingPlan(sceneCount,climaxIdx,formatKeys,vibeKey,tempo,state.seed,state.move);
   /* 種類を場面に配る：弱めは中盤とエンディングだけに控えめに、
      ふつう／強めは途中の場面へ順に配り（1場面に2つまで）、
      エンディングにも1つ入れる。配り切れない種類も指示文には全部入る */
@@ -5140,8 +5245,8 @@ if(formatKeys.length>1)lines.push("形式の組み合わせ：主形式は「"+F
   lines.push("光と色："+light+(colors.length?"。基調の色は"+colors.join("、"):"。添付画像の配色を基調にする"));
   lines.push("");
   lines.push("［動画形式："+format.label+"］");
-  lines.push(scrubEndingLeak(endingSafeFormatText(fmtClean(format.concept)),endingChoice.key)||"形式の見せ方で、設定の要素を場面に織り込む。");
-  lines.push(scrubEndingLeak(endingSafeFormatText(fmtClean(format.structure)),endingChoice.key)||"構成は、登場の掴み→設定の要素が次々に現れる中盤→一番その子らしい表情で締める。");
+  lines.push(motionFloorText(scrubEndingLeak(endingSafeFormatText(fmtClean(format.concept)),endingChoice.key),state.move)||"形式の見せ方で、設定の要素を場面に織り込む。");
+  lines.push(motionFloorText(scrubEndingLeak(endingSafeFormatText(fmtClean(format.structure)),endingChoice.key),state.move)||"構成は、登場の掴み→設定の要素が次々に現れる中盤→一番その子らしい表情で締める。");
   lines.push("ただし構成の最後は必ずエンディング規則どおり、締め方「"+endingChoice.label+"」で、始めた動きを最後までやり切って、動きが自然に収まるところで締める。形式の締めの演出とぶつかる場合は、選んだ締め方を優先する。ループ・断ち切り・次へ続く終わり方にはしない。");
   if(metaIncluded){
     lines.push("");
@@ -5176,8 +5281,12 @@ if(formatKeys.length>1)lines.push("形式の組み合わせ：主形式は「"+F
   lines.push("ただし最後のシーンでは、動きの強さに関わらず、締め方「"+endingChoice.label+"」の中で、始めた動きを最後までやり切って、動きが自然に収まるところで締める。");
   lines.push("");
   lines.push("［動きの緩急：必ず守る］");
-  lines.push("動画全体を一定の速さ・一定の強さにしないこと。緩急の流れは、"+pacingSummary(pacing,ranges,state.move)+"。序盤はゆっくり、中盤で加速し、クライマックスで一番速く・大きく、山場の直後または直前に間（静けさ・ため）を置いて次の動きを際立たせ、エンディングでは減速して落ち着いて終わること。各場面の中でも前半と後半で速さを変え、加速・減速が分かるようにすること。");
-  var pacingFlavor=clean(pacingRangeNote(state.move)+pacingFormatFlavor(formatKeys,metaFrameName,metaIncluded?metaLevel:null,metaStage)+pacingTempoFlavor(tempo,vibeKey));
+  lines.push("動画全体を一定の速さ・一定の強さにしないこと。緩急の流れは、"+pacingSummary(pacing,ranges,state.move)+"。"
+    +(motionIsExtreme(state.move)
+      ?"序盤はゆっくりだが身体は止めず、中盤で加速し、クライマックスで一番速く・大きくして、その末尾だけ短い静けさを置くこと。山場の前後の「ため」「間」でも完全な静止場面にせず、設定の範囲内で小さくても身体を動かし続けて次の加速を際立たせ、エンディングでは減速して落ち着いて終わること。"
+      :"序盤はゆっくり、中盤で加速し、クライマックスで一番速く・大きく、山場の直後または直前に間（静けさ・ため）を置いて次の動きを際立たせ、エンディングでは減速して落ち着いて終わること。")
+    +"各場面の中でも前半と後半で速さを変え、加速・減速が分かるようにすること。");
+  var pacingFlavor=clean(pacingRangeNote(state.move)+pacingFormatFlavor(formatKeys,metaFrameName,metaIncluded?metaLevel:null,metaStage,state.move)+pacingTempoFlavor(tempo,vibeKey,state.move));
   if(metaIncluded)pacingFlavor=metaSafeFormatText(pacingFlavor,metaStage);
   lines.push(scrubEndingLeak(pacingFlavor,endingChoice.key)||"緩急は選んだ動きの強さの範囲内で、形式と曲調に合わせて付ける。");
   lines.push("緩急はキャラの動きとカメラワークの両方に付けること。キャラがゆっくりな場面ではカメラもゆっくり、キャラが速い場面ではカメラも速くし、キャラの動きの速さ・大きさとカメラの動きの速さを必ず連動させること。カメラだけ速い・キャラだけ速い食い違いを作らないこと。緩急のために設定にない動き・場所・小物は足さず、設定にある動きの速さ・大きさ・量と、間の取り方だけでメリハリを付けること。エンディングの減速はエンディング規則どおり、始めた動きを最後までやり切って自然に収める形にし、途中で切れた感じにしないこと。");
@@ -5199,7 +5308,7 @@ if(formatKeys.length>1)lines.push("形式の組み合わせ：主形式は「"+F
     var body=built.text;
 if(mangaIncluded)body=body.replace("キャラの声・セリフ・字幕・吹き出しは出さない","キャラの声・セリフは出さない（吹き出しは効果文字・擬音だけ）");
 if(idx===climaxIdx){var climaxCue=clean(charMotionClimaxCue(state.move,motionProfile));if(climaxCue)body+=isLastScene?climaxCue:scrubEndingLeak(climaxCue,endingChoice.key)}
-    if(idx===0)body+=(isLastScene?fmtClean(format.opening):scrubEndingLeak(fmtClean(format.opening),endingChoice.key))||"最初の場面で、この子らしさが伝わる登場にする。";
+    if(idx===0)body+=motionFloorText(isLastScene?fmtClean(format.opening):scrubEndingLeak(fmtClean(format.opening),endingChoice.key),state.move)||"最初の場面で、この子らしさが伝わる登場にする。";
     /* 最後のシーンは buildEndingScene のエンディングで締める。形式の closing（ループ・断ち切り等）は付けない */
     else if(!isLastScene&&idx===climaxIdx)body+=scrubEndingLeak(fmtClean(format.climax),endingChoice.key)||"山場として、表情と仕草の変化を丁寧に見せる。";
     if(extra&&idx===climaxIdx)body+="ここで「"+extra+"」を自然に織り込む。キャラの声・セリフは出さず、表情と仕草だけで表す。";
@@ -5253,7 +5362,11 @@ if(idx===climaxIdx){var climaxCue=clean(charMotionClimaxCue(state.move,motionPro
   var musicCore=ordered.filter(function(e){return /絶対|秘密|過去|トラウマ|亡く|実は|宿命/.test(e.text)&&!containsBan(e.text)})[0];
   if(musicCore)musicLine+="「"+musicCore.text+"」の場面で一度だけ音を止め、表情の切り替えで戻す。";
   if(cutMode)musicLine+="シーン切り替えの瞬間は、BGMのビートの頭に合わせて画面が切り替わるようにする。";
-  musicLine+="曲の盛り上がりも動きの緩急に連動させる。序盤は音数を絞ってゆっくり、中盤で音数と勢いを増やして加速感を出し、クライマックスで一番盛り上がり、間（静けさ）の場面では一度音を止めるか絞って次の動きを際立たせ、エンディングでは減速するように音数を落としていく。";
+  musicLine+="曲の盛り上がりも動きの緩急に連動させる。序盤は音数を絞ってゆっくり、中盤で音数と勢いを増やして加速感を出し、クライマックスで一番盛り上がり、"
+    +(motionIsExtreme(state.move)
+      ?"ため・間の場面では音を絞っても身体の小さな動きは止めず、次の動きを際立たせ、"
+      :"間（静けさ）の場面では一度音を止めるか絞って次の動きを際立たせ、")
+    +"エンディングでは減速するように音数を落としていく。";
   musicLine+="曲の終わりは、最後のシーンの動きが収まるタイミングに合わせてBGMも締めくくって終わる。途中でぶつ切りにしない。";
   musicLine+="キャラの歌唱・歌声・セリフ・会話・ナレーション・ボイス・ハミング・口ずさみ・笑い声・泣き声・叫び声・囁き・独り言・掛け声など、キャラが声を出すものは全面禁止。口パクや歌う口の動きもしない。BGMや効果音は可。";
   lines.push(musicLine);
@@ -5292,6 +5405,19 @@ if(mangaIncluded){bans=bans.filter(function(b){return b.indexOf("漫画のコマ
   if(absent.length)bans.push("設定にない"+absent.join("、"));
   lines.push(bans.join("。")+"。衣装に元から存在する文字やロゴは維持する。");
 
+  if(motionIsExtreme(state.move)&&motionProfile.category==="generic"){
+    /* 材料が仕草・表情だけの時は、形式側の「決め技」の言い回しで
+       設定にない技を足さないよう、大きな動きの言い回しに替える */
+    lines=lines.map(function(line){
+      return line.replace(/決め技や踏み込みの勢い/g,"踏み込みと腕の振りの勢い")
+        .replace(/決め技の軌跡/g,"大きな動きの軌跡")
+        .replace(/一番大きな決め技/g,"一番大きな動き")
+        .replace(/決め技を/g,"大きな動きを")
+        .replace(/決め技/g,"大きな動き")
+        .replace(/技と動きの披露/g,"動きの披露")
+        .replace(/技の動きが収まる/g,"動きが収まる");
+    });
+  }
   var out=document.getElementById("output");
   out.value=lines.join("\n");
   document.getElementById("outBadge").textContent=format.label+(autoPick?"（おまかせ）":"")+"・"+state.len+"秒・"+state.ratio+"・"+sceneCount+"場面・動き："+MOVE_LABELS[state.move]+(cutMode?"・シーン切り替えモード":"・いつものモード")+(metaIncluded?"・メタ："+META_LABELS[metaLevel]+"・こちら側："+metaStage.bgLabel+"・"+metaStage.mediumLabel+(metaTypes.length?"・種類"+metaTypes.length+"つ"+(metaTypeInfo.auto?"（おまかせ）":""):""):"")+(gameStruct?"・構造："+gameStruct.label:"")+"・エンディング："+endingChoice.label+(endingChoice.auto?"（おまかせ）":"")+((bgmSummaryParts().length||wishBgmItems.length)?"・BGM指定あり":"");
@@ -5382,9 +5508,15 @@ addRow("動きの激しさ",MOVE_LABELS[state.move]+"（キャラの動きとカ
     tempoStrip.appendChild(item);
   });
   document.getElementById("tempoNote").textContent=
-    "棒が高いほど速く・大きく動くシーンだよ。序盤ゆっくり→加速→クライマックスで一番大きく→間（静けさ）→エンディングで落ち着く流れにしたよ。"
+    (motionIsExtreme(state.move)
+      ?"棒が高いほど速く・大きく動くシーンだよ。序盤ゆっくり（身体は止めない）→加速→クライマックスで一番大きく（末尾だけ短い静けさ）→ため・間でも小さく動き続ける→エンディングで落ち着く流れにしたよ。"
+      :"棒が高いほど速く・大きく動くシーンだよ。序盤ゆっくり→加速→クライマックスで一番大きく→間（静けさ）→エンディングで落ち着く流れにしたよ。")
     +"緩急は「"+MOVE_LABELS[state.move]+"」の範囲内で付けて、キャラとカメラの速さを連動させたよ。"
-    +pacingFormatFlavor(formatKeys,metaFrameName,metaIncluded?metaLevel:null,metaStage)+pacingTempoFlavor(tempo,vibeKey);
+    +pacingFormatFlavor(formatKeys,metaFrameName,metaIncluded?metaLevel:null,metaStage,state.move)+pacingTempoFlavor(tempo,vibeKey,state.move);
+  if(motionIsExtreme(state.move)&&motionProfile.category==="generic"){
+    var tempoNoteEl=document.getElementById("tempoNote");
+    tempoNoteEl.textContent=tempoNoteEl.textContent.replace(/決め技/g,"大きな動き").replace(/技の動きが収まる/g,"動きが収まる");
+  }
   tempoBox.hidden=false;
   var wishBox=document.getElementById("wishBox");
   var wishList=document.getElementById("wishList");
